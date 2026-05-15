@@ -17,12 +17,18 @@ jobs:
           - os: darwin
             arch: arm64
             runner: macos-14
+          - os: darwin
+            arch: x64
+            runner: macos-13
           - os: linux
             arch: x64
             runner: ubuntu-latest
           - os: linux
             arch: arm64
             runner: ubuntu-24.04-arm
+          - os: win32
+            arch: x64
+            runner: windows-2022
 
     steps:
       - uses: actions/checkout@v4
@@ -45,14 +51,33 @@ jobs:
             prebuilds/${{ matrix.os }}-${{ matrix.arch }}/node.napi.node
           echo "Signed."
 
-      - name: Verify binary
+      - name: Verify binary (POSIX)
+        if: matrix.os != 'win32'
         run: |
           test -f prebuilds/${{ matrix.os }}-${{ matrix.arch }}/node.napi.node
           echo "Binary OK."
 
-      - name: Test
+      - name: Verify binary (Windows)
+        if: matrix.os == 'win32'
+        shell: pwsh
+        run: |
+          $p = "prebuilds/${{ matrix.os }}-${{ matrix.arch }}/node.napi.node"
+          if (-not (Test-Path $p)) { Write-Error "Missing $p"; exit 1 }
+          Write-Host "Binary OK."
+
+      - name: Test (POSIX)
+        if: matrix.os != 'win32'
         run: |
           cd node_modules/tree-sitter && npx node-gyp rebuild && cd ../..
+          node test/integration.js
+
+      - name: Test (Windows)
+        if: matrix.os == 'win32'
+        shell: pwsh
+        run: |
+          Push-Location node_modules/tree-sitter
+          npx node-gyp rebuild
+          Pop-Location
           node test/integration.js
 
       - uses: actions/upload-artifact@v4
@@ -86,11 +111,13 @@ jobs:
           path: prebuilds/
           merge-multiple: true
 
-      - name: Verify all prebuilts
+      - name: Verify all prebuilts present
         run: |
-          test -f prebuilds/darwin-arm64/node.napi.node || { echo "MISSING darwin-arm64"; exit 1; }
-          test -f prebuilds/linux-x64/node.napi.node    || { echo "MISSING linux-x64"; exit 1; }
-          test -f prebuilds/linux-arm64/node.napi.node  || { echo "MISSING linux-arm64"; exit 1; }
+          set -e
+          for slug in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
+            test -f "prebuilds/${slug}/node.napi.node" \
+              || { echo "MISSING ${slug}"; exit 1; }
+          done
           find prebuilds -name "*.node" | xargs ls -lh
 
       - name: Final test
